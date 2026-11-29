@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from core import i18n
+from core import i18n, paths
 
 
 class WallpaperBackend:
@@ -64,6 +64,45 @@ class AutostartManager:
     @property
     def app_script(self) -> Path:
         return self.project_dir / "app.py"
+
+    @property
+    def frozen(self) -> bool:
+        """Indica si el gestor se ejecuta desde un binario empaquetado."""
+        return paths.is_frozen()
+
+    @property
+    def launch_target(self) -> Path:
+        """Programa que debe ejecutar el sistema al iniciar sesión."""
+        if self.frozen:
+            return paths.executable_path()
+        return self.python_executable
+
+    @property
+    def launch_arguments(self) -> list[str]:
+        if self.frozen:
+            return ["--hidden"]
+        return [str(self.app_script), "--hidden"]
+
+    def launch_command(self) -> list[str]:
+        """Comando completo, sin comillas, listo para cada plataforma."""
+        return [str(self.launch_target), *self.launch_arguments]
+
+    def _check_launch_target(self) -> tuple[bool, str | None]:
+        """Comprueba que el programa de arranque y sus argumentos existen."""
+        if not self.launch_target.is_file():
+            key = (
+                "autostart.error.executable_missing"
+                if self.frozen
+                else "autostart.error.python_missing"
+            )
+            return False, i18n.t(key, path=self.launch_target)
+
+        if not self.frozen and not self.app_script.is_file():
+            return False, i18n.t(
+                "autostart.error.app_missing", path=self.app_script
+            )
+
+        return True, None
 
     def is_supported(self) -> bool:
         return False

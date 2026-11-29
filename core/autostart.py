@@ -1,12 +1,18 @@
 """Gestión del inicio automático por línea de comandos.
 
-Uso:
+Uso en desarrollo:
     python -m core.autostart install
     python -m core.autostart uninstall
     python -m core.autostart status
 
+Uso en el ejecutable empaquetado:
+    ModoDemocracia --autostart install
+    ModoDemocracia --autostart uninstall
+    ModoDemocracia --autostart status
+
 No importa PySide6: puede ejecutarse con el Python del entorno virtual sin
-abrir la interfaz.
+abrir la interfaz. ``run_action`` devuelve el texto listo para consola o para
+un cuadro de diálogo.
 """
 
 from __future__ import annotations
@@ -15,20 +21,32 @@ import argparse
 import sys
 from pathlib import Path
 
-from core import i18n
+from core import i18n, paths
 from core.config import load_config
 from platforms import get_autostart_manager
 
-PROJECT_DIR = Path(__file__).resolve().parents[1]
-CONFIG_FILE = PROJECT_DIR / "config.toml"
+
+def _default_project_dir() -> Path:
+    """Carpeta de referencia del proyecto o del ejecutable empaquetado."""
+    if paths.is_frozen():
+        return paths.executable_dir()
+    return paths.bundle_dir()
 
 
-def configure_language(project_dir: Path = PROJECT_DIR) -> str:
+PROJECT_DIR = _default_project_dir()
+CONFIG_FILE = paths.config_file()
+
+
+def configure_language(project_dir: Path | None = None) -> str:
     """Aplica el idioma de `config.toml` a la salida de la herramienta."""
+    config_file = (
+        Path(project_dir) / "config.toml"
+        if project_dir is not None
+        else paths.config_file()
+    )
+
     try:
-        general = load_config(project_dir / "config.toml").get(
-            "general", {}
-        )
+        general = load_config(config_file).get("general", {})
     except (OSError, ValueError):
         general = {}
 
@@ -37,6 +55,9 @@ def configure_language(project_dir: Path = PROJECT_DIR) -> str:
 
 def default_python_executable(project_dir: Path) -> Path:
     """Prefiere el intérprete del entorno virtual del proyecto."""
+    if paths.is_frozen():
+        return paths.executable_path()
+
     if sys.platform.startswith("win"):
         candidates = (
             project_dir / ".venv" / "Scripts" / "pythonw.exe",
@@ -66,77 +87,126 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def run_action(
+    action: str,
+    project_dir: Path | None = None,
+    python_executable: Path | None = None,
+) -> tuple[bool, str]:
+    """Ejecuta una acción y devuelve éxito y un mensaje legible.
+
+    No imprime ni abre ventanas: el llamador decide si el texto va a la
+    consola, a un registro o a un ``QMessageBox``.
+    """
     configure_language()
-    args = build_parser().parse_args(argv)
 
-    python_executable = default_python_executable(PROJECT_DIR)
-    manager = get_autostart_manager(PROJECT_DIR, python_executable)
+    project_dir = Path(project_dir) if project_dir else PROJECT_DIR
+    python_executable = (
+        Path(python_executable)
+        if python_executable
+        else default_python_executable(project_dir)
+    )
+    manager = get_autostart_manager(project_dir, python_executable)
 
-    if not manager.is_supported():
-        print(
-            i18n.t(
+    if action == "status":
+        if not manager.is_supported():
+            return False, i18n.t(
                 "autostart.cli.unsupported",
                 reason=manager.unsupported_reason(),
-            ),
-            file=sys.stderr,
-        )
-        return 1
+            )
 
-    if args.action == "status":
         installed = manager.is_installed()
         state = i18n.t(
             "autostart.cli.state.installed"
             if installed
             else "autostart.cli.state.not_installed"
         )
-        print(i18n.t("autostart.cli.manager", name=manager.name))
-        print(i18n.t("autostart.cli.state", state=state))
-        print(i18n.t("autostart.cli.location", path=manager.location()))
-        print(
-            i18n.t(
-                "autostart.cli.interpreter", path=python_executable
-            )
-        )
-        return 0
+        lines = [
+            i18n.t("autostart.cli.manager", name=manager.name),
+            i18n.t("autostart.cli.state", state=state),
+            i18n.t("autostart.cli.location", path=manager.location()),
+        ]
 
-    if args.action == "install":
+        if paths.is_frozen():
+            lines.append(
+                i18n.t(
+                    "autostart.cli.executable",
+                    path=python_executable,
+                )
+            )
+        else:
+            lines.append(
+                i18n.t(
+                    "autostart.cli.interpreter",
+                    path=python_executable,
+                )
+            )
+
+        return True, "\n".join(lines)
+
+    if not manager.is_supported():
+        return False, i18n.t(
+            "autostart.cli.unsupported",
+            reason=manager.unsupported_reason(),
+        )
+
+    if action == "install":
         ok, error = manager.install()
         if not ok:
-            print(
-                i18n.t(
-                    "autostart.cli.install_failed", error=error
-                ),
-                file=sys.stderr,
+            return False, i18n.t(
+                "autostart.cli.install_failed", error=error
             )
-            return 1
 
-        print(i18n.t("autostart.cli.installed", name=manager.name))
-        print(i18n.t("autostart.cli.location", path=manager.location()))
-        print(
-            i18n.t(
-                "autostart.cli.interpreter", path=python_executable
+        lines = [
+            i18n.t("autostart.cli.installed", name=manager.name),
+            i18n.t("autostart.cli.location", path=manager.location()),
+        ]
+
+        if paths.is_frozen():
+            lines.append(
+                i18n.t(
+                    "autostart.cli.executable",
+                    path=python_executable,
+                )
             )
-        )
-        print(i18n.t("autostart.cli.hidden"))
+        else:
+            lines.append(
+                i18n.t(
+                    "autostart.cli.interpreter",
+                    path=python_executable,
+                )
+            )
+
+        lines.append(i18n.t("autostart.cli.hidden"))
+
         if manager.last_note:
-            print(manager.last_note)
-        return 0
+            lines.append(manager.last_note)
+
+        return True, "\n".join(lines)
 
     ok, error = manager.uninstall()
     if not ok:
-        print(
-            i18n.t(
-                "autostart.cli.uninstall_failed", error=error
-            ),
-            file=sys.stderr,
+        return False, i18n.t(
+            "autostart.cli.uninstall_failed", error=error
         )
-        return 1
 
-    print(i18n.t("autostart.cli.uninstalled", name=manager.name))
+    lines = [
+        i18n.t("autostart.cli.uninstalled", name=manager.name),
+    ]
+
     if manager.last_note:
-        print(manager.last_note)
-    return 0
+        lines.append(manager.last_note)
+
+    return True, "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    configure_language()
+    args = build_parser().parse_args(argv)
+
+    ok, message = run_action(args.action)
+    stream = sys.stdout if ok else sys.stderr
+    print(message, file=stream)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

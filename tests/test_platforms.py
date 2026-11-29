@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -202,8 +203,9 @@ class LinuxAdapterTests(unittest.TestCase):
             ),
         ):
             backend = LinuxWallpaperBackend()
+            supported = backend.is_supported()
 
-        self.assertTrue(backend.is_supported())
+        self.assertTrue(supported)
         self.assertEqual(backend.name, "KDE Plasma 6")
 
 
@@ -391,7 +393,7 @@ class WallpaperControllerTests(unittest.TestCase):
             state_dir = root / "state"
             state_dir.mkdir()
             (state_dir / "wallpaper-state.json").write_text(
-                f'{{"original_image": "{original}"}}',
+                json.dumps({"original_image": str(original)}),
                 encoding="utf-8",
             )
 

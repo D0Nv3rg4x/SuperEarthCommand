@@ -98,6 +98,17 @@ python -u app.py
 
 En Fish, sustituye la activación por `source .venv/bin/activate.fish`.
 
+En Windows (PowerShell):
+
+```powershell
+git clone https://github.com/D0Nv3rg4x/SuperEarthCommand.git
+cd SuperEarthCommand
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -u app.py
+```
+
 La voz es opcional:
 
 ```sh
@@ -105,9 +116,23 @@ python -m pip install -r requirements-voice.txt
 bash scripts/instalar_modelo_voz.sh
 ```
 
+En Windows PowerShell usa `.\scripts\instalar_modelo_voz.ps1`.
+
 Si no quieres usar voz, pon `enabled = false` en `[voice]`. La aplicación y la
 bandeja siguen funcionando, pero la secuencia no se inicia hasta que la voz
 vuelva a estar disponible. No se versionan `.venv/` ni `models/`.
+
+## Release y distribuciones
+
+Para generar los paquetes de release, consulta [`docs/RELEASE.md`](docs/RELEASE.md):
+
+- **Windows**: `dist/ModoDemocracia.exe` (un solo archivo con PyInstaller).
+- **Linux**: `dist/ModoDemocracia.AppImage` y
+  `dist/ModoDemocracia-linux-x86_64.tar.gz`.
+
+La aplicación cambia el fondo de escritorio nativamente en **KDE Plasma 6**
+(Linux) y mediante la API de Windows (`SystemParametersInfoW`) en Windows. En
+otros escritorios Linux la función se desactiva y se avisa al usuario.
 
 ## Uso
 

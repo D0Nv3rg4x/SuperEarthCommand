@@ -266,7 +266,10 @@ class PythonExecutableTests(unittest.TestCase):
             python.parent.mkdir(parents=True)
             python.write_text("", encoding="utf-8")
 
-            result = default_python_executable(project)
+            with mock.patch(
+                "core.autostart.sys.platform", "linux"
+            ):
+                result = default_python_executable(project)
 
         self.assertEqual(result, python.absolute())
 

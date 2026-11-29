@@ -148,6 +148,12 @@ class MacOSAutostartManager(AutostartManager):
     def is_installed(self) -> bool:
         return self.is_supported() and self.plist_file.is_file()
 
+    @staticmethod
+    def _uid() -> int:
+        """UID de la sesión; en plataformas sin ``getuid`` se usa 0."""
+        getuid = getattr(os, "getuid", None)
+        return getuid() if getuid is not None else 0
+
     def _run_launchctl(self, args: list[str]):
         return subprocess.run(
             ["launchctl", *args],
@@ -159,7 +165,7 @@ class MacOSAutostartManager(AutostartManager):
 
     def _bootout(self) -> None:
         """Descarga el agente; los errores se ignoran porque puede no estar cargado."""
-        target = f"gui/{os.getuid()}/{LAUNCH_AGENT_LABEL}"
+        target = f"gui/{self._uid()}/{LAUNCH_AGENT_LABEL}"
         try:
             self._run_launchctl(["bootout", target])
         except (OSError, subprocess.TimeoutExpired):
@@ -171,24 +177,13 @@ class MacOSAutostartManager(AutostartManager):
         if not self.is_supported():
             return False, self.unsupported_reason()
 
-        if not self.app_script.is_file():
-            return False, i18n.t(
-                "autostart.error.app_missing", path=self.app_script
-            )
-
-        if not self.python_executable.is_file():
-            return False, i18n.t(
-                "autostart.error.python_missing",
-                path=self.python_executable,
-            )
+        targets_ok, targets_error = self._check_launch_target()
+        if not targets_ok:
+            return False, targets_error
 
         data = {
             "Label": LAUNCH_AGENT_LABEL,
-            "ProgramArguments": [
-                str(self.python_executable),
-                str(self.app_script),
-                "--hidden",
-            ],
+            "ProgramArguments": self.launch_command(),
             "WorkingDirectory": str(self.project_dir),
             "RunAtLoad": True,
             "KeepAlive": False,
@@ -213,7 +208,7 @@ class MacOSAutostartManager(AutostartManager):
             result = self._run_launchctl(
                 [
                     "bootstrap",
-                    f"gui/{os.getuid()}",
+                    f"gui/{self._uid()}",
                     str(self.plist_file),
                 ]
             )

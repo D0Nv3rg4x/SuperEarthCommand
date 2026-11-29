@@ -13,7 +13,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from core import i18n
+from core import i18n, paths
 
 from .base import AutostartManager, WallpaperBackend
 from .kde import KDEWallpaperBackend
@@ -103,7 +103,7 @@ class LinuxAutostartManager(AutostartManager):
         self.desktop_file = self.autostart_dir / DESKTOP_NAME
         self.launcher = Path.home() / ".local" / "bin" / LAUNCHER_NAME
         self.icon = (
-            self.project_dir
+            paths.bundle_dir()
             / "Assets"
             / "Helldivers_2_(Icon).svg"
         )
@@ -156,16 +156,9 @@ class LinuxAutostartManager(AutostartManager):
         if not self.is_supported():
             return False, self.unsupported_reason()
 
-        if not self.app_script.is_file():
-            return False, i18n.t(
-                "autostart.error.app_missing", path=self.app_script
-            )
-
-        if not self.python_executable.is_file():
-            return False, i18n.t(
-                "autostart.error.python_missing",
-                path=self.python_executable,
-            )
+        targets_ok, targets_error = self._check_launch_target()
+        if not targets_ok:
+            return False, targets_error
 
         launcher_existed = self.launcher.exists()
 
@@ -205,13 +198,15 @@ class LinuxAutostartManager(AutostartManager):
                     path=self.desktop_file,
                 )
 
+        command = " ".join(
+            shlex.quote(part) for part in self.launch_command()
+        )
         launcher_content = (
             "#!/usr/bin/env bash\n"
             f"{AUTOSTART_MARKER}. No editar a mano.\n"
             "set -euo pipefail\n"
             f"cd {shlex.quote(str(self.project_dir))}\n"
-            f"exec {shlex.quote(str(self.python_executable))} "
-            f"{shlex.quote(str(self.app_script))} --hidden\n"
+            f"exec {command}\n"
         )
 
         desktop_exec = _desktop_exec_quote(str(self.launcher))

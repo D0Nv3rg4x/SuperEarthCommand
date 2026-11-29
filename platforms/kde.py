@@ -13,7 +13,8 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from core import i18n
 
@@ -90,7 +91,11 @@ class KDEWallpaperBackend(WallpaperBackend):
             parsed = urlparse(value)
             if parsed.scheme != "file":
                 return None
-            value = unquote(parsed.path)
+            if parsed.netloc not in ("", "localhost"):
+                return None
+            # url2pathname entiende tanto /home/usuario como /C:/... y
+            # descodifica los caracteres escapados de la URL.
+            value = url2pathname(parsed.path)
         elif "://" in value:
             return None
 

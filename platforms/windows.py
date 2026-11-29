@@ -8,6 +8,7 @@ un equipo Windows real.
 from __future__ import annotations
 
 import ctypes
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,6 +21,36 @@ SPI_SETDESKWALLPAPER = 0x0014
 SPIF_UPDATEINIFILE = 0x01
 SPIF_SENDCHANGE = 0x02
 MAX_PATH_CHARS = 32768
+
+
+def _system_parameters_info(
+    action: int,
+    parameter: int,
+    value,
+    flags: int,
+) -> bool:
+    """Llama a SystemParametersInfoW con tipos explícitos.
+
+    Sin ``argtypes`` ctypes puede convertir mal las rutas largas o los búferes
+    en equipos de 64 bits. El valor se pasa como puntero porque la API usa un
+    búfer para leer y una cadena para escribir.
+    """
+    user32 = ctypes.windll.user32
+    user32.SystemParametersInfoW.argtypes = [
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_void_p,
+        ctypes.c_uint,
+    ]
+    user32.SystemParametersInfoW.restype = ctypes.c_bool
+    return bool(
+        user32.SystemParametersInfoW(
+            action,
+            parameter,
+            value,
+            flags,
+        )
+    )
 
 
 class WindowsWallpaperBackend(WallpaperBackend):
@@ -42,10 +73,10 @@ class WindowsWallpaperBackend(WallpaperBackend):
 
         try:
             buffer = ctypes.create_unicode_buffer(MAX_PATH_CHARS)
-            ok = ctypes.windll.user32.SystemParametersInfoW(
+            ok = _system_parameters_info(
                 SPI_GETDESKWALLPAPER,
                 len(buffer),
-                buffer,
+                ctypes.cast(buffer, ctypes.c_void_p),
                 0,
             )
         except (AttributeError, OSError):
@@ -70,10 +101,10 @@ class WindowsWallpaperBackend(WallpaperBackend):
             )
 
         try:
-            ok = ctypes.windll.user32.SystemParametersInfoW(
+            ok = _system_parameters_info(
                 SPI_SETDESKWALLPAPER,
                 0,
-                str(path.resolve()),
+                ctypes.c_wchar_p(str(path.resolve())),
                 SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
             )
         except (AttributeError, OSError) as exc:
@@ -109,10 +140,7 @@ class WindowsAutostartManager(AutostartManager):
         return f"HKEY_CURRENT_USER\\{self.RUN_KEY}\\{self.VALUE_NAME}"
 
     def _command(self) -> str:
-        return (
-            f'"{self.python_executable}" '
-            f'"{self.app_script}" --hidden'
-        )
+        return subprocess.list2cmdline(self.launch_command())
 
     def is_installed(self) -> bool:
         if not self.is_supported():
@@ -139,16 +167,9 @@ class WindowsAutostartManager(AutostartManager):
         if not self.is_supported():
             return False, self.unsupported_reason()
 
-        if not self.app_script.is_file():
-            return False, i18n.t(
-                "autostart.error.app_missing", path=self.app_script
-            )
-
-        if not self.python_executable.is_file():
-            return False, i18n.t(
-                "autostart.error.python_missing",
-                path=self.python_executable,
-            )
+        targets_ok, targets_error = self._check_launch_target()
+        if not targets_ok:
+            return False, targets_error
 
         import winreg
 

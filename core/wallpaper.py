@@ -146,6 +146,10 @@ class WallpaperController:
             )
             return False, self.last_error
 
+        # Resolver la ruta evita falsos negativos en Windows, donde el sistema
+        # puede devolver el nombre corto (8.3) de la misma carpeta.
+        original = Path(original).expanduser().resolve()
+
         if original == self.target_image:
             self.original_image = original
             self.active = True

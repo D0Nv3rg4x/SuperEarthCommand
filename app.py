@@ -3,7 +3,13 @@
 
 import sys
 
-from core import i18n
+from core import i18n, paths
+from core.logging_setup import setup_streams
+from core.version import __version__
+
+# En ejecutables sin consola (PyInstaller --windowed) stdout y stderr son None.
+# Se redirigen antes de cualquier print para que un aviso no impida arrancar.
+LOG_FILE = setup_streams()
 
 # El aviso de versión se muestra antes de importar Qt; se usa el idioma del
 # sistema como aproximación, porque todavía no se ha leído config.toml.
@@ -16,6 +22,7 @@ if sys.version_info < (3, 11):
 import traceback
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
@@ -34,8 +41,11 @@ from core.wallpaper import WallpaperController
 from core.voice import VoiceListener, check_voice_availability
 from ui.deployment_window import DeploymentWindow
 
-PROJECT_DIR = Path(__file__).resolve().parent
-CONFIG_FILE = PROJECT_DIR / "config.toml"
+PROJECT_DIR = paths.bundle_dir()
+CONFIG_FILE = paths.config_file()
+ASSET_BASE_DIRS = paths.config_base_dirs()
+
+APP_USER_MODEL_ID = "SuperEarth.ModoDemocracia"
 
 
 def load_config():
@@ -44,17 +54,78 @@ def load_config():
 
 
 def resolve_asset(assets: dict, key: str) -> Path | None:
-    """Resuelve una ruta de recurso relativa al proyecto."""
-    return resolve_project_asset(assets, key, PROJECT_DIR)
+    """Resuelve un recurso junto a la configuración o en el paquete."""
+    return resolve_project_asset(assets, key, ASSET_BASE_DIRS)
+
+
+def _argument_value(name: str) -> str | None:
+    """Devuelve el valor de ``--opcion valor`` o ``--opcion=valor``."""
+    for index, argument in enumerate(sys.argv):
+        if argument == name and index + 1 < len(sys.argv):
+            return sys.argv[index + 1]
+        if argument.startswith(f"{name}="):
+            return argument.split("=", 1)[1]
+    return None
+
+
+def _run_autostart_action(action: str) -> int:
+    """Ejecuta el inicio automático desde el ejecutable empaquetado."""
+    from core.autostart import run_action
+
+    ok, message = run_action(action)
+    print(message)
+
+    if ok:
+        QMessageBox.information(
+            None,
+            i18n.t("autostart.cli.title"),
+            message,
+        )
+        return 0
+
+    QMessageBox.warning(
+        None,
+        i18n.t("autostart.cli.title"),
+        message,
+    )
+    return 1
 
 
 def main() -> int:
     start_hidden = "--hidden" in sys.argv
-    qt_args = [arg for arg in sys.argv if arg != "--hidden"]
+    smoke_test = "--smoke-test" in sys.argv
+    autostart_action = _argument_value("--autostart")
+    qt_args: list[str] = []
+    skip_next = False
+
+    for argument in sys.argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if argument in ("--hidden", "--smoke-test"):
+            continue
+        if argument == "--autostart":
+            skip_next = True
+            continue
+        if argument.startswith("--autostart="):
+            continue
+        qt_args.append(argument)
 
     app = QApplication(qt_args)
     app.setQuitOnLastWindowClosed(False)
     app.setOrganizationName("Super Earth")
+    app.setApplicationVersion(__version__)
+
+    if sys.platform.startswith("win"):
+        # Identificador estable para que la barra de tareas use nuestro icono.
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                APP_USER_MODEL_ID
+            )
+        except (AttributeError, OSError):
+            pass
 
     try:
         config = load_config()
@@ -68,7 +139,14 @@ def main() -> int:
         i18n.set_language(general_config.get("language"))
         app.setApplicationName(i18n.t("app.name"))
 
-        selection = prepare_assets(assets, PROJECT_DIR)
+        if autostart_action:
+            return _run_autostart_action(autostart_action)
+
+        if smoke_test:
+            # Prueba de humo para CI: no abre el micrófono ni espera interacción.
+            voice_config = {**voice_config, "enabled": False}
+
+        selection = prepare_assets(assets, ASSET_BASE_DIRS)
         for warning in selection.warnings:
             print(warning, file=sys.stderr)
 
@@ -77,6 +155,9 @@ def main() -> int:
         audio = selection.audio
         app_icon = selection.app_icon
         ministry_icon = selection.ministry_icon
+
+        if app_icon is not None:
+            app.setWindowIcon(QIcon(str(app_icon)))
 
         wallpaper_plan = plan_wallpaper(
             sequence,
@@ -202,7 +283,7 @@ def main() -> int:
                 )
             else:
                 model_path = voice_model_path(
-                    voice_config, PROJECT_DIR
+                    voice_config, ASSET_BASE_DIRS
                 )
 
                 try:
@@ -326,6 +407,9 @@ def main() -> int:
         if voice_listener is not None:
             voice_listener.start()
 
+        if smoke_test:
+            QTimer.singleShot(1500, app.quit)
+
         print(i18n.t("app.startup.ok"))
         return app.exec()
 
@@ -343,4 +427,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if "--version" in sys.argv:
+        print(__version__)
+        raise SystemExit(0)
     sys.exit(main())

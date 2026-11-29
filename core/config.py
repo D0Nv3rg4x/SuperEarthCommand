@@ -6,9 +6,11 @@ decisiones de arranque sin abrir la interfaz, el micrófono ni el escritorio.
 
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterable
 
 from core import i18n
 
@@ -25,23 +27,47 @@ def load_config(path: Path) -> dict:
         return tomllib.load(file)
 
 
+def _base_dirs(
+    base_dir: Path | str | Iterable[Path | str],
+) -> list[Path]:
+    """Normaliza una carpeta o una lista de carpetas de búsqueda."""
+    if isinstance(base_dir, (str, os.PathLike)):
+        return [Path(base_dir)]
+
+    return [Path(item) for item in base_dir]
+
+
 def resolve_asset(
     assets: dict,
     key: str,
-    project_dir: Path,
+    project_dir: Path | str | Iterable[Path | str],
 ) -> Path | None:
-    """Resuelve una ruta de recurso relativa al proyecto."""
+    """Resuelve una ruta de recurso relativa a una o varias carpetas.
+
+    En un ejecutable empaquetado se busca primero junto a la configuración del
+    usuario y después en los recursos incluidos en el paquete. Si el recurso no
+    existe en ninguna, se devuelve la primera ruta candidata para que el aviso
+    muestre una ubicación comprensible.
+    """
     value = assets.get(key)
 
     if not value:
         return None
 
-    path = Path(value).expanduser()
+    path = Path(str(value)).expanduser()
 
-    if not path.is_absolute():
-        path = Path(project_dir) / path
+    if path.is_absolute():
+        return path.resolve()
 
-    return path.resolve()
+    candidates = [
+        (base / path).resolve() for base in _base_dirs(project_dir)
+    ]
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+
+    return candidates[0] if candidates else None
 
 
 def path_is_missing(path: Path | None) -> bool:
@@ -59,11 +85,15 @@ class AssetSelection:
     warnings: tuple[str, ...]
 
 
-def prepare_assets(assets: dict, project_dir: Path) -> AssetSelection:
+def prepare_assets(
+    assets: dict,
+    project_dir: Path | str | Iterable[Path | str],
+) -> AssetSelection:
     """Clasifica recursos obligatorios y opcionales.
 
     El logo es obligatorio. La ausencia de los demás se informa y no impide
-    iniciar la aplicación.
+    iniciar la aplicación. ``project_dir`` puede ser una carpeta o una lista de
+    carpetas donde buscar recursos relativos.
     """
     wallpaper = resolve_asset(assets, "wallpaper", project_dir)
     logo = resolve_asset(assets, "logo", project_dir)
@@ -153,13 +183,14 @@ def plan_wallpaper(
 
 def voice_model_path(
     voice_config: dict,
-    project_dir: Path,
+    project_dir: Path | str | Iterable[Path | str],
     language: str | None = None,
 ) -> Path:
-    """Resuelve el modelo de voz respecto a la carpeta del proyecto.
+    """Resuelve el modelo de voz respecto a una o varias carpetas.
 
     Si `model_path` está vacío, se usa el modelo predeterminado del idioma
-    activo (o del indicado explícitamente).
+    activo (o del indicado explícitamente). Se devuelve la primera carpeta
+    donde el modelo exista; si no existe en ninguna, la primera candidata.
     """
     value = voice_config.get("model_path")
 
@@ -169,10 +200,16 @@ def voice_model_path(
 
     path = Path(str(value)).expanduser()
 
-    if not path.is_absolute():
-        path = Path(project_dir) / path
+    if path.is_absolute():
+        return path
 
-    return path
+    candidates = [base / path for base in _base_dirs(project_dir)]
+
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+
+    return candidates[0] if candidates else path
 
 
 def voice_engine(voice_config: dict) -> str:
